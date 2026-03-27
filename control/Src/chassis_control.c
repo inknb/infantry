@@ -1,8 +1,4 @@
 #include "chassis_control.h"
-#include "gimbal_control.h"
-#include "rc_control.h"
-#include "filter.h"
-#include "math.h"
 
 Chassis_t chassis;
 Chassis_Status_t chassis_status = CHASSIS_INIT;
@@ -42,119 +38,29 @@ float Apply_Speed_Ramp(SpeedRampController *ramp, float target_speed, float dt)
 
 void Chassis_Init(void)
 {
-    PID_Set_Config(&chassis.chassis_motors[0].speed_pid, 15, 0.8, 0, 8000, 0, 16000);
-    PID_Set_Config(&chassis.chassis_motors[1].speed_pid, 15, 0.8, 0, 8000, 0, 16000);
-    PID_Set_Config(&chassis.chassis_motors[2].speed_pid, 15, 0.8, 0, 8000, 0, 16000);
-    PID_Set_Config(&chassis.chassis_motors[3].speed_pid, 15, 0.8, 0, 8000, 0, 16000);
-
-    PID_Set_Config(&chassis.capacitor.cap_pid, 500, 0.5, 0, 4000, 0, 10000);
-    PID_Set_Config(&chassis.follow_target.angle_pid, 30, 0, 0, 0, 2, 8000);
-
-    x_ramp.max_acceleration = 15000.0f; // 加速度
-    x_ramp.max_deceleration = 10000.0f; // 减速度
-    x_ramp.max_speed = 2000.0f;         // 总速度
-
-    y_ramp.max_acceleration = 15000.0f; // 加速度
-    y_ramp.max_deceleration = 10000.0f; // 减速度
-    y_ramp.max_speed = 2000.0f;         // 总速度
-
-    gyro_ramp.max_acceleration = 10000; // 加速度
-    gyro_ramp.max_deceleration = 15000; // 减速度
-    gyro_ramp.max_speed = 5000.0f;      // 总速度
+    // ID=1 电机速度环PID: kp=15, ki=0.4, kd=0, i_limit=8000, 死区=0, 输出限幅=16000
+    PID_Set_Config(&chassis.chassis_motors[0].speed_pid, 15, 0.4, 0, 8000, 0, 16000);
 }
 
 void Handle_Chassis_Motors(void)
 {
-
-    /* 底盘使能检查 */
-    if (!robot_chassis_flag)
-        return;
-    robot_chassis_flag = 20;
-
-    /* 计算时间差 */
+    /* 节拍限流 5ms = 200Hz */
     static uint32_t last_tick = 0;
-    uint32_t current_tick = HAL_GetTick();
-    float dt = (current_tick - last_tick) / 1000.0f; // 转换为秒
-    last_tick = current_tick;
-
-    /* 底盘状态检查 */
-    if (chassis_status != CHASSIS_RECEIVING)
+    uint32_t now = HAL_GetTick();
+    if (now - last_tick < 5)
         return;
+    last_tick = now;
 
-    /* 角度计算模块 */
-    float angle_offset = chassis.motion.angle - 30;
-    float yaw = Update_Yaw_Angle(angle_offset, 1);
-    float normalized_yaw = fmodf(angle_offset, 360.0f);
-    if (normalized_yaw < 0)
-        normalized_yaw += 360.0f;
+    /* CH0 映射为目标转速 (-5000 ~ +5000 RPM) */
+    chassis.chassis_motors[0].chassis_target = (int16_t)(RC_Ctl.rc.ch0 * 5000.0f);
 
-    const float current_yaw_rad = normalized_yaw * PI / 180.0f;
-    const float cos_yaw = cosf(current_yaw_rad);
-    const float sin_yaw = sinf(current_yaw_rad);
+    /* 闭环PID: 速度误差 → 电流输出 */
+    int16_t force[4] = {0};
+    force[0] = (int16_t)PID_Set_Err(
+        &chassis.chassis_motors[0].speed_pid,
+        chassis.chassis_motors[0].chassis_target - chassis.chassis_motors[0].speed);
 
-    PID_Set_Err(&chassis.follow_target.angle_pid, yaw);
-    /* 输入信号处理 */
-    float target_x = 0.0f, target_y = 0.0f;
-
-    /* 模式切换 */
-    switch (RC_Ctl.rc.s1)
-    {
-    case 1: // 键盘模式
-        target_x = (RC_Ctl.keyboard.d - RC_Ctl.keyboard.a) * x_ramp.max_speed;
-        target_y = (RC_Ctl.keyboard.s - RC_Ctl.keyboard.w) * y_ramp.max_speed;
-
-        if (RC_Ctl.keyboard.shift)
-        {
-            chassis.motion.speed.omega = Apply_Speed_Ramp(&gyro_ramp, 2500, dt);
-        }
-        else if (RC_Ctl.keyboard.ctrl)
-        {
-            chassis.motion.speed.omega = Apply_Speed_Ramp(&gyro_ramp, 4000, dt);
-        }
-        else
-        {
-            chassis.motion.speed.omega = Apply_Speed_Ramp(&gyro_ramp, chassis.follow_target.angle_pid.output, dt);
-        }
-
-        break;
-
-    case 2: // 遥控器小陀螺模式
-        target_x = RC_Ctl.rc.ch0 * x_ramp.max_speed;
-        target_y = -RC_Ctl.rc.ch1 * y_ramp.max_speed;
-				
-        chassis.motion.speed.omega = Apply_Speed_Ramp(&gyro_ramp, 4000, dt);
-        break;
-
-    case 3: // 云台跟随模式
-        target_x = RC_Ctl.rc.ch0 * x_ramp.max_speed;
-        target_y = -RC_Ctl.rc.ch1 * y_ramp.max_speed;
-        chassis.motion.speed.omega = Apply_Speed_Ramp(&gyro_ramp, chassis.follow_target.angle_pid.output, dt);
-        break;
-
-    default:
-        return; // 无效模式，不做处理
-    }
-
-    target_x = Apply_Speed_Ramp(&x_ramp, target_x, dt);
-    target_y = Apply_Speed_Ramp(&y_ramp, target_y, dt);
-
-    /* 运动学解算 */
-    chassis.motion.speed.x = cos_yaw * target_y - sin_yaw * target_x;
-    chassis.motion.speed.y = sin_yaw * target_y + cos_yaw * target_x;
-
-    /* 电机控制计算 */
-    Chassis_Control_Calculate(chassis.motion.speed.x, chassis.motion.speed.y, chassis.motion.speed.omega);
-
-    static uint8_t update_flag = 0;
-    update_flag |= 1 << chassis.chassis_id;
-    if ((update_flag & 0b1111) == 0b1111)
-    {
-        if (Send_Motor_Currents(&hcan1, 0x200, chassis.chassis_force) == HAL_OK)
-        {
-            chassis_status = CHASSIS_COMPLETE;
-        }
-        update_flag = 0;
-    }
+    Send_Motor_Currents(&hcan1, 0x200, force);
 }
 
 void Handle_Supercap(uint8_t *data)

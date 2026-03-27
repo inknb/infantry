@@ -4,33 +4,17 @@
 
 void Can_Init(void)
 {
-    // 配置 CAN1 过滤器
+    // 配置 CAN1 过滤器 (仅ID=1电机, 0x201)
     Configure_CAN_Filter(&hcan1, 0, MOTOR_CHASSIS_1, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan1, 1, MOTOR_CHASSIS_2, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan1, 2, MOTOR_CHASSIS_3, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan1, 3, MOTOR_CHASSIS_4, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan1, 4, SUPERCAP, 0x7FF, CAN_FILTER_FIFO0);
-
-    // 配置 CAN2 过滤器
-    Configure_CAN_Filter(&hcan2, 14, MOTOR_YAW, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan2, 15, MOTOR_FEEDER, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan2, 16, MOTOR_FRICTION_LEFT, 0x7FF, CAN_FILTER_FIFO0);
-    Configure_CAN_Filter(&hcan2, 17, MOTOR_FRICTION_RIGHT, 0x7FF, CAN_FILTER_FIFO0);
 
     // 启动 CAN1
     if (HAL_CAN_Start(&hcan1) != HAL_OK)
     {
         Error_Handler();
     }
-    // 启动 CAN2
-    if (HAL_CAN_Start(&hcan2) != HAL_OK)
-    {
-        Error_Handler();
-    }
 
-    // 激活中断通知
+    // 激活 CAN1 中断通知
     HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO1_MSG_PENDING);
-    HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO1_MSG_PENDING);
 }
 
 static void Configure_CAN_Filter(CAN_HandleTypeDef *hcan, uint32_t filterBank, uint32_t id, uint32_t mask, uint32_t fifo)
@@ -82,12 +66,6 @@ void Can_Handle_RxMessage(CAN_HandleTypeDef *hcan, uint16_t fifo)
             {
                 chassis.chassis_id = rxHeader.StdId - 0x201;
                 chassis.chassis_motors[chassis.chassis_id].speed = (data[2] << 8) | data[3];
-
-                chassis.chassis_force[chassis.chassis_id] = PID_Set_Err(
-                    &chassis.chassis_motors[chassis.chassis_id].speed_pid,
-                    chassis.chassis_motors[chassis.chassis_id].chassis_target - chassis.chassis_motors[chassis.chassis_id].speed);
-
-                Chassis_Receive();
             }
             if (rxHeader.StdId == SUPERCAP)
             {
