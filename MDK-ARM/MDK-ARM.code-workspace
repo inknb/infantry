@@ -1,0 +1,16 @@
+{
+    "folders": [
+        {
+            "path": "."
+        }
+    ],
+    "settings": {
+        "files.associations": {
+            "rm_referee.h": "c",
+            "usart.h": "c",
+            "crc_ref.h": "c",
+            "referee_protocol.h": "c"
+        }
+    },
+    "extensions": {}
+}

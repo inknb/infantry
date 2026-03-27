@@ -1,0 +1,7 @@
+{
+    "files.encoding": "gb2312",
+    "files.associations": {
+        "dbus.h": "c",
+        "usart.h": "c"
+    }
+}
